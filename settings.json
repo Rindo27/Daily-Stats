@@ -1,0 +1,30 @@
+[
+  {
+    "uniqueID": "accent",
+    "type": "color",
+    "title": "Accent color",
+    "description": "Theme color (osu! pink by default)",
+    "value": "#ff66aa"
+  },
+  {
+    "uniqueID": "background",
+    "type": "checkbox",
+    "title": "Show background",
+    "description": "Selected beatmap artwork (pink translucent tint when there is none). Turn off to keep only the text and widgets on top of the game",
+    "value": true
+  },
+  {
+    "uniqueID": "sparkline",
+    "type": "checkbox",
+    "title": "Show NPS graph",
+    "description": "Last 30 seconds of NPS in the right panel",
+    "value": true
+  },
+  {
+    "uniqueID": "hidePlaying",
+    "type": "checkbox",
+    "title": "Hide while playing",
+    "description": "Hide the whole overlay while actively playing. Paused, results, song select and menus still show it",
+    "value": false
+  }
+]

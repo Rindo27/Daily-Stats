@@ -1,0 +1,7 @@
+Usecase: ingame, obs-overlay
+Name: Daily Stats
+Version: 1.6.9
+Author: Rindo27
+CompatibleWith: tosu
+Resolution: 520x304
+Notes: Daily total hits, playing time with average hits/sec, total osu! running time today, live/max NPS, live/100% PP with stars, BPM, OD and HP, selected map name, map dan / Rework SR / LN share and LN dan / main pattern, live section dan badges (RC + LN), hit offset, pause and retry counts. The selected beatmap's artwork fills the overlay background with a cross-fade on map change (pink when none). Resets at local midnight and persists locally. Map analysis modules are from ManiaMapAnalyser by Leo_Black and ManiaLiveDan by MiraiFx (MIT).

@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Stats</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="css/style.css" />
+  </head>
+  <body>
+    <main class="card" id="card">
+      <div class="backdrop" aria-hidden="true">
+        <div class="backdrop-fallback"></div>
+        <div class="backdrop-image" id="backdropImageA"></div>
+        <div class="backdrop-image" id="backdropImageB"></div>
+        <div class="backdrop-shade"></div>
+      </div>
+
+      <header class="top">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span class="brand-title">STATS</span>
+          <span class="brand-date" id="clockLabel">--.-- --:--</span>
+        </div>
+        <div class="status" id="status" data-kind="idle">
+          <i class="dot"></i>
+          <span id="statusText">Waiting for osu!</span>
+        </div>
+      </header>
+
+      <section class="main">
+        <div class="hero">
+          <div class="hero-label"><i></i>TOTAL HITS</div>
+          <div class="hero-value" id="hits">0</div>
+          <div class="hero-sub">
+            <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+              <circle cx="7" cy="7" r="5.2" />
+              <path d="M7 4.1V7l2 1.3" />
+            </svg>
+            <span class="sub-label" id="playtimeLabel">PLAYING TIME</span>
+            <b id="playtime">00:00:00</b>
+            <span class="avg">avg:<b id="avgHits">0.0</b></span>
+          </div>
+          <div class="osu-time">
+            <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+              <path d="M7 1.8v4.9" />
+              <path d="M4.3 3.4a4.4 4.4 0 1 0 5.4 0" />
+            </svg>
+            <span class="sub-label">RUNNING TIME</span>
+            <b id="sessionTime">00:00:00</b>
+          </div>
+        </div>
+
+        <div class="nps">
+          <div class="nps-head">
+            <span class="nps-label">NPS</span>
+            <b class="nps-now" id="npsNow">0</b>
+          </div>
+          <div class="spark" id="spark">
+            <svg viewBox="0 0 154 40" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="sparkFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" style="stop-color: var(--accent); stop-opacity: 0.38" />
+                  <stop offset="100%" style="stop-color: var(--accent); stop-opacity: 0" />
+                </linearGradient>
+              </defs>
+              <path class="spark-area" id="sparkArea" d="" />
+              <path class="spark-line" id="sparkLine" d="" />
+              <circle class="spark-dot" id="sparkDot" r="2.4" cx="0" cy="0" style="opacity: 0" />
+            </svg>
+          </div>
+          <div class="nps-peak">
+            <span>MAX</span>
+            <b id="npsPeak">0</b>
+          </div>
+        </div>
+      </section>
+
+      <section class="pp-row" id="ppRow" data-mode="idle">
+        <div class="pp-main">
+          <span class="ic">
+            <svg viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M7.4 0.9L2.2 6.7h3L4.4 11.1l5.4-5.9h-3.1z" fill="currentColor" />
+            </svg>
+          </span>
+          <em>PP</em>
+          <b class="pp-value" id="ppValue">0.00</b>
+          <span class="chips">
+            <span class="chip chip-acc hidden" id="ppTag">100%</span>
+            <span class="chip hidden" id="ppMods"></span>
+          </span>
+        </div>
+        <div class="pp-stats">
+          <span class="pstat">
+            <i class="star-ic">
+              <svg viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M6 0.9l1.6 3.35 3.65.43-2.72 2.48.74 3.6L6 8.98 2.73 10.76l.74-3.6L0.75 4.68l3.65-.43z" fill="currentColor" />
+              </svg>
+            </i>
+            <b id="starVal">--</b>
+          </span>
+          <span class="pstat"><em>BPM</em><b id="bpmVal">--</b></span>
+          <span class="pstat"><em>OD</em><b id="odVal">--</b></span>
+          <span class="pstat"><em>HP</em><b id="hpVal">--</b></span>
+        </div>
+      </section>
+
+      <section class="map-row empty" id="mapRow">
+        <svg viewBox="0 0 12 12" aria-hidden="true">
+          <path d="M9.6 1.1v6.3a2.1 2.1 0 1 1-1.1-1.85V3.35L4.9 4.1v5.1a2.1 2.1 0 1 1-1.1-1.85V2.55z" fill="currentColor" />
+        </svg>
+        <span class="map-name" id="mapName">No beatmap selected</span>
+      </section>
+
+      <section class="map-meta" id="mapMeta">
+        <div class="meta-row">
+          <span class="meta-item meta-dan" id="metaDan">
+            <em>DAN</em>
+            <b id="danVal">--</b>
+          </span>
+          <span class="meta-right">
+            <span class="meta-item meta-sr" id="metaSr">
+              <em>REWORK SR</em>
+              <b id="srVal">--</b>
+            </span>
+            <span class="live-dan" id="liveDan" aria-label="Live dan">
+              <span class="live-slot">
+                <img class="live-badge" id="liveRcBadge" alt="" draggable="false" hidden />
+              </span>
+              <span class="live-slot">
+                <img class="live-badge" id="liveLnBadge" alt="" draggable="false" hidden />
+              </span>
+            </span>
+          </span>
+        </div>
+        <div class="meta-row meta-row-ln">
+          <span class="meta-item meta-ln" id="metaLn">
+            <em id="lnRatioLabel">LN:--</em>
+            <b id="lnVal">--</b>
+          </span>
+          <span class="meta-right">
+            <span class="meta-item meta-pattern" id="metaPattern">
+              <em>PATTERN</em>
+              <span class="pattern-view" id="patternView">
+                <b class="pattern-track" id="patternVal">--</b>
+              </span>
+            </span>
+          </span>
+        </div>
+      </section>
+
+      <footer class="tiles">
+        <div class="tile tile-offset" id="tileOffset" data-sign="zero">
+          <span class="t-head">
+            <span class="ic">
+              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1.6 6h8.8" />
+                <path d="M4.2 3.7L1.9 6l2.3 2.3" />
+                <path d="M7.8 3.7L10.1 6l-2.3 2.3" />
+              </svg>
+            </span>
+            <em>OFFSET</em>
+          </span>
+          <b id="offsetValue">0.0 ms</b>
+        </div>
+
+        <div class="tile tile-pause" id="tilePause">
+          <span class="t-head">
+            <span class="ic">
+              <svg viewBox="0 0 12 12" aria-hidden="true">
+                <rect x="2.2" y="1.8" width="2.6" height="8.4" rx="1" fill="currentColor" />
+                <rect x="7.2" y="1.8" width="2.6" height="8.4" rx="1" fill="currentColor" />
+              </svg>
+            </span>
+            <em>PAUSES</em>
+          </span>
+          <b id="pauses">0</b>
+        </div>
+
+        <div class="tile tile-retry" id="tileRetry">
+          <span class="t-head">
+            <span class="ic">
+              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10 6a4 4 0 1 1-1.25-2.9" />
+                <path d="M10.2 1.5v2.3H7.9" />
+              </svg>
+            </span>
+            <em>RETRIES</em>
+          </span>
+          <b id="retries">0</b>
+        </div>
+      </footer>
+    </main>
+
+    <script src="js/ws.js"></script>
+    <script src="js/stats.js"></script>
+    <script src="js/demo.js"></script>
+    <script src="js/app.js"></script>
+  </body>
+</html>

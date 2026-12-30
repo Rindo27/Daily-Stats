@@ -117,11 +117,8 @@
     tileOffset: document.getElementById('tileOffset')
   };
 
-  var savedDay = loadSavedDay();
-  var stats = new window.DailyStats({ savedDay: savedDay });
-  // Persist the migrated snapshot right away (old saves carry a MAX polluted
-  // by autoplay / replay; restore() clears it once and marks the save).
-  if (savedDay) scheduleSave();
+  // Today's save is restored in boot(), once demo mode is ruled out.
+  var stats = new window.DailyStats();
 
   var cache = {};
   var lastRev = snapshotRevs();
@@ -181,7 +178,8 @@
 
   var saveTimer = 0;
   function scheduleSave() {
-    if (saveTimer) return;
+    // Demo numbers must never replace the real save of the same origin.
+    if (isDemo || saveTimer) return;
     saveTimer = setTimeout(function () {
       saveTimer = 0;
       try {
@@ -190,6 +188,16 @@
         /* storage unavailable (private mode / disabled) - keep running in memory */
       }
     }, 400);
+  }
+
+  function restoreSavedDay() {
+    var savedDay = loadSavedDay();
+    if (!savedDay) return;
+    stats.restore(savedDay, Date.now());
+    lastRev = snapshotRevs();
+    // Persist the migrated snapshot right away (old saves carry a MAX polluted
+    // by autoplay / replay; restore() clears it once and marks the save).
+    scheduleSave();
   }
 
   // ------------------------------------------------- daily report / reset sync
@@ -232,6 +240,7 @@
     var snap = stats.snapshot();
     return {
       date: snap.date,
+      resetToken: resetToken,
       updatedAt: Date.now(),
       hits: snap.hits,
       playMs: snap.playMs,
@@ -307,6 +316,8 @@
         } catch (error) {
           /* storage unavailable */
         }
+        // Frames captured before the explicit reset must not be replayed.
+        frameQueue = [];
         stats.resetDay(Date.now());
         cache = {};
         writerLastSig = '';
@@ -1385,9 +1396,38 @@
     return { rate: rate, odFlag: odFlag, cvtFlag: cvtFlag, sig: sig };
   }
 
+  // The v2 stream and SC requests can arrive in either order. Each play
+  // keeps its own classification, even when a second play starts immediately.
+  var frameQueue = [];
+  var activeRun = null;
+
+  function stopReplayCheck() {
+    if (activeRun) clearInterval(activeRun.poll);
+    activeRun = null;
+  }
+
   function onData(data) {
-    stats.ingest(data, Date.now());
-    trackPlayState(data && data.state && typeof data.state.number === 'number' ? data.state.number : -1);
+    var playing = data && data.state && data.state.number === 2;
+    if (!isDemo && playing && !activeRun) activeRun = startReplayCheck();
+    if (!playing) stopReplayCheck();
+    frameQueue.push({ data: data, now: Date.now(), run: activeRun });
+    drainFrames();
+  }
+
+  function drainFrames() {
+    var last;
+    while (frameQueue.length) {
+      var frame = frameQueue[0];
+      if (frame.run && frame.run.watching === null) break;
+      frameQueue.shift();
+      if (frame.run) stats.setWatchingReplay(frame.run.watching);
+      stats.ingest(frame.data, frame.now);
+      last = frame.data;
+    }
+    if (last) updateDisplay(last);
+  }
+
+  function updateDisplay(data) {
     currentMods = parseModInfo(data);
     handleRevisionChanges();
     render();
@@ -1397,68 +1437,40 @@
 
   // ------------------------------------------------- replay playback detection
 
-  // tosu's v2 payload has no "watching a replay" flag, but its StreamCompanion
-  // status does: 2 = playing, 8 = watching a replay (tosu scStatus.ts). It is
-  // polled only while osu! is in the play state; on any failure the flag simply
-  // stays as it was (autoplay is still detected from the AP mod each payload).
-  var REPLAY_STATUS_POLL_MS = 300;
-  var replayPollTimer = 0;
-  var replayPollBusy = false;
-  var replayPollGen = 0;
-  var replayWatching = false;
+  // SC reports playing (2) or watching (8). A closed run may still have
+  // an in-flight response. Never apply it to another run.
+  function startReplayCheck() {
+    var run = { watching: null, busy: false };
+    var timeout = setTimeout(function () {
+      // Preserve ordinary play when SC is unavailable.
+      run.watching = false;
+      drainFrames();
+    }, 1000);
 
-  // Always forward to stats: stats clears its own flag whenever osu! leaves
-  // play or goes idle, so skipping "unchanged" calls would leave it stale and
-  // the next replay would be counted as a normal play.
-  function setReplayWatching(flag) {
-    flag = Boolean(flag);
-    replayWatching = flag;
-    stats.setWatchingReplay(flag);
-  }
-
-  function pollReplayStatus(gen) {
-    if (replayPollBusy) return;
-    replayPollBusy = true;
-    var controller = typeof AbortController === 'function' ? new AbortController() : null;
-    var abortTimer = controller ? setTimeout(function () { controller.abort(); }, 1000) : 0;
-    var finish = function (data) {
-      clearTimeout(abortTimer);
-      replayPollBusy = false;
-      // Ignore answers that belong to a play session that already ended.
-      if (gen !== replayPollGen) return;
-      if (data && typeof data.status === 'number') setReplayWatching(data.status === 8);
-    };
-    try {
-      fetch('/json/sc', { cache: 'no-store', signal: controller ? controller.signal : undefined })
-        .then(function (res) { return res.ok ? res.json() : null; })
-        .then(finish, function () { finish(null); });
-    } catch (error) {
-      clearTimeout(abortTimer);
-      replayPollBusy = false;
-    }
-  }
-
-  function trackPlayState(state) {
-    if (isDemo) return;
-    if (state === 2) {
-      if (!replayPollTimer) {
-        // New play session: forget any leftover flag from the previous one and
-        // ask once right away so a replay is recognised within milliseconds.
-        replayPollGen++;
-        setReplayWatching(false);
-        pollReplayStatus(replayPollGen);
-        replayPollTimer = setInterval(function () {
-          pollReplayStatus(replayPollGen);
-        }, REPLAY_STATUS_POLL_MS);
+    function poll() {
+      if (run.busy) return;
+      run.busy = true;
+      var controller = typeof AbortController === 'function' ? new AbortController() : null;
+      var abortTimer = controller ? setTimeout(function () { controller.abort(); }, 1000) : 0;
+      function finish(data) {
+        clearTimeout(abortTimer);
+        run.busy = false;
+        if (!data || (data.status !== 2 && data.status !== 8)) return;
+        clearTimeout(timeout);
+        run.watching = data.status === 8;
+        drainFrames();
       }
-    } else {
-      if (replayPollTimer) {
-        clearInterval(replayPollTimer);
-        replayPollTimer = 0;
+      try {
+        fetch('/json/sc', { cache: 'no-store', signal: controller ? controller.signal : undefined })
+          .then(function (res) { return res.ok ? res.json() : null; })
+          .then(finish, function () { finish(null); });
+      } catch (error) {
+        finish(null);
       }
-      replayPollGen++;
-      setReplayWatching(false);
     }
+    run.poll = setInterval(poll, 300);
+    poll();
+    return run;
   }
 
   // ---------------------------------------------------------------- boot
@@ -1469,6 +1481,7 @@
   function boot() {
     var hasOverlayPath = typeof window.COUNTER_PATH === 'string' && window.COUNTER_PATH.length > 0;
     isDemo = FORCE_DEMO || !hasOverlayPath;
+    if (!isDemo) restoreSavedDay();
 
     applyVisuals();
     render();
@@ -1511,6 +1524,9 @@
   setInterval(function () {
     var now = Date.now();
     if (!stats.live.hasData || (stats.lastTickAt && now - stats.lastTickAt > IDLE_AFTER_MS)) {
+      // No instance means tosu stops sending v2 packets without disconnecting.
+      // Do not stop the first SC check while its v2 frames are still buffered.
+      if (!frameQueue.length) stopReplayCheck();
       stats.markIdle(now);
       render();
     }

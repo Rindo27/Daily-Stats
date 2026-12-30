@@ -214,12 +214,16 @@
       lastLivePp: 0,
       pendingRetry: null,
       // True while osu! is only watching: a replay playback (reported by tosu's
-      // StreamCompanion status via setWatchingReplay) or an Autoplay run (AP mod).
+      // StreamCompanion status via setWatchingReplay) or an assisted run (AT or AP).
       watchingReplay: false,
       assisted: false,
       retryPending: null,
-      // Result screen payloads repeat every tick; count each result once.
+      // True from the end of the player's own run until another screen follows.
+      // Results of watched plays or old scores opened from song select are not.
+      ownResult: false,
+      // Result screen payloads repeat every tick; count each result once per run.
       resultCounted: false,
+      awaitingResultPp: false,
       // Whether the current run already counts in day.plays (see play start).
       playCredited: false,
       playCreditPending: false
@@ -296,7 +300,8 @@
     rt.npsEvents = [];
     rt.pendingRetry = null;
     rt.retryPending = null;
-    rt.resultCounted = false;
+    rt.awaitingResultPp = false;
+    // resultCounted stays: a result still on screen must not be counted again.
     rt.playCredited = false;
     rt.playCreditPending = false;
     this.live.peakNps = 0;
@@ -348,6 +353,21 @@
     while (buckets.length && buckets[0].t < oldest) buckets.shift();
   };
 
+  DailyStats.prototype._confirmRetry = function () {
+    var rt = this.rt;
+    if (!rt.retryPending) return;
+    if (rt.retryPending.own) {
+      this.day.retries++;
+      this.rev.retries++;
+    }
+    if (rt.playCreditPending) {
+      this.day.plays++;
+      rt.playCredited = true;
+    }
+    rt.playCreditPending = false;
+    rt.retryPending = null;
+  };
+
   DailyStats.prototype._resetPlayRun = function (live, now) {
     var rt = this.rt;
     rt.hitsBaseline = null;
@@ -361,23 +381,24 @@
     rt.playCredited = false;
     rt.playCreditPending = false;
     rt.resultCounted = false;
+    rt.awaitingResultPp = false;
     // A new run starts with no offset yet; the value is filled in once a map is finished.
     this.live.offsetMs = 0;
   };
 
   // Replay playback has no flag in tosu's v2 payload; the app derives it from
   // the StreamCompanion status (2 = playing, 8 = watching a replay) and feeds
-  // it here. Autoplay is read straight from the AP mod on each payload.
+  // it here. Assistance is also detected from AT and AP on each payload.
   DailyStats.prototype.setWatchingReplay = function (flag) {
     this.rt.watchingReplay = Boolean(flag);
   };
 
   // Called when nothing arrived for a while (osu! closed, tosu restarted, ...).
   DailyStats.prototype.markIdle = function (now) {
+    // assisted / ownResult / resultCounted stay: the stream may resume on the
+    // result screen of the same run.
     this.rt.watchingReplay = false;
-    this.rt.assisted = false;
     this.rt.retryPending = null;
-    this.rt.resultCounted = false;
     this.rt.playCredited = false;
     this.rt.playCreditPending = false;
     if (!this.live.hasData) {
@@ -418,7 +439,7 @@
     var play = data.play || {};
     var totalHits = sumJudgements(play.hits);
     this.live.mods = parseMods(play.mods);
-    var autoplayOnScreen = this.live.mods.indexOf('AP') !== -1;
+    var autoplayOnScreen = this.live.mods.indexOf('AT') !== -1 || this.live.mods.indexOf('AP') !== -1;
 
     // Selected beatmap info + difficulty settings. tosu already applies the
     // active mods / clock rate to total stars, common bpm and converted od/hp.
@@ -444,6 +465,7 @@
     if (key !== day.date) {
       this.day = day = emptyDay(key);
       rolled = true;
+      rt.awaitingResultPp = false;
       this.live.buckets = [];
       this.live.nps = 0;
       rt.npsEvents = [];
@@ -470,7 +492,7 @@
     if (!rolled) day.sessionMs += dt;
 
     if (playingState) {
-      // Autoplay (AP mod) and replay playback are watched, not played: NPS and
+      // Assisted mods (AT or AP) and replay playback are watched, not played: NPS and
       // the sparkline still animate while the play runs, but hits, play time,
       // pauses, retries and offset are not credited to the player, and the MAX
       // stays at 0 for the whole playback (back to the daily MAX afterwards).
@@ -487,9 +509,10 @@
         // Direct result screen -> play on the same beatmap: either the Retry
         // button or "Watch Replay". Hold the retry back until the replay flag
         // had a chance to arrive; it is committed below if this stays a play.
+        rt.retryPending = null;
         var fromResult = !assisted && rt.pendingRetry && rt.pendingRetry.checksum === checksum;
         if (fromResult) {
-          rt.retryPending = { checksum: checksum, at: now };
+          rt.retryPending = { checksum: checksum, at: now, own: rt.pendingRetry.own };
         }
         rt.pendingRetry = null;
         rt.inPlay = true;
@@ -510,15 +533,21 @@
         // reports the stale clock of the previous map (or 0) and then jumps back
         // to the new map's negative lead-in, which must not count as a retry.
         var progressed = rt.live > rt.playStartLive + INTRO_GUARD_MS;
+        var credited = rt.playCredited;
+        var creditPending = rt.playCreditPending;
+        this._resetPlayRun(live, now);
         if (progressed) {
           day.retries++;
           this.rev.retries++;
+          rt.retryPending = null;
+          // A restart inside play is a fresh run too (played, not watched).
+          day.plays++;
+          rt.playCredited = true;
+        } else {
+          // Still the same run: only the clock was re-based.
+          rt.playCredited = credited;
+          rt.playCreditPending = creditPending;
         }
-        rt.retryPending = null;
-        this._resetPlayRun(live, now);
-        // A restart inside play is a fresh run too (played, not watched).
-        day.plays++;
-        rt.playCredited = true;
       }
 
       // Pending retry from the result screen: dropped as soon as the run turns
@@ -528,14 +557,7 @@
           rt.retryPending = null;
           rt.playCreditPending = false;
         } else if (now - rt.retryPending.at >= RETRY_CONFIRM_MS) {
-          day.retries++;
-          this.rev.retries++;
-          if (rt.playCreditPending) {
-            rt.playCreditPending = false;
-            day.plays++;
-            rt.playCredited = true;
-          }
-          rt.retryPending = null;
+          this._confirmRetry();
         }
       }
 
@@ -617,6 +639,7 @@
       }
     } else {
       if (rt.inPlay) {
+        rt.ownResult = !(rt.assisted || rt.watchingReplay || autoplayOnScreen);
         rt.inPlay = false;
         rt.hitsBaseline = null;
         rt.paused = false;
@@ -624,45 +647,58 @@
         rt.live = null;
         rt.streakMs = 0;
         rt.playCredited = false;
-        rt.playCreditPending = false;
       }
-      var wasAssisted = rt.assisted || rt.watchingReplay || autoplayOnScreen;
       rt.assisted = false;
       rt.watchingReplay = false;
-      rt.retryPending = null;
-      if (state !== STATE_RESULT) rt.resultCounted = false;
+      // Busy / update / unknown can sit between a run and its result screen.
+      if (state !== STATE_RESULT && state !== STATE_BUSY && state !== STATE_UPDATE && state !== STATE_UNKNOWN) {
+        rt.ownResult = false;
+      }
+
+      // A short retry can reach its own result before the grace period ends.
+      if (!rt.ownResult) {
+        rt.retryPending = null;
+        rt.playCreditPending = false;
+      } else if (state === STATE_RESULT) {
+        this._confirmRetry();
+      }
 
       this.live.paused = false;
 
       if (state === STATE_RESULT) {
         // Final pp of the finished play (fallback: last live pp seen in gameplay).
         var resultPp = toNumber(data.resultsScreen && data.resultsScreen.pp && data.resultsScreen.pp.current);
-        if (!resultPp) resultPp = toNumber(play.pp && play.pp.current) || toNumber(rt.lastLivePp);
-        if (resultPp > 0) {
-          pp = resultPp;
+        var displayedPp = resultPp || toNumber(play.pp && play.pp.current) || toNumber(rt.lastLivePp);
+        if (displayedPp > 0) {
+          pp = displayedPp;
           ppKind = 'result';
         }
 
         // Result payloads repeat every tick: only count a result once, and
-        // never for watched play (replay / autoplay).
-        if (!wasAssisted && !rt.resultCounted) {
+        // never for watched play (replay / autoplay) or a score being viewed.
+        if (rt.ownResult && !rt.resultCounted) {
           rt.resultCounted = true;
           day.finished++;
-          if (resultPp > 0) {
-            day.ppSum += resultPp;
-            day.ppCount++;
-            if (resultPp > day.bestPp) day.bestPp = resultPp;
-          }
+          rt.awaitingResultPp = true;
+        }
+        // The result calculator can finish after the first result packet.
+        // A live estimate is useful for display but must not lock in the daily PP.
+        if (rt.ownResult && rt.awaitingResultPp && resultPp > 0) {
+          rt.awaitingResultPp = false;
+          day.ppSum += resultPp;
+          day.ppCount++;
+          if (resultPp > day.bestPp) day.bestPp = resultPp;
         }
 
         // Overall offset of the finished map: mean hit error, negative = early, positive = late.
         // Replay playback / autoplay runs do not overwrite the player's own offset.
         var avg = averageHitError(play.hitErrorArray);
-        if (avg !== null && !wasAssisted) this.live.offsetMs = avg;
+        if (avg !== null && rt.ownResult) this.live.offsetMs = avg;
 
         // Stay armed while on the result screen; consumed when play starts.
-        // A watched replay must not arm the Retry hand-off.
-        if (!wasAssisted) rt.pendingRetry = { checksum: checksum, at: now };
+        // Only the player's own result can be retried; other results still get
+        // the grace period because "Watch Replay" can start from them too.
+        rt.pendingRetry = { checksum: checksum, at: now, own: rt.ownResult };
       } else if (SELECT_STATES.indexOf(state) !== -1) {
         // 100% (SS) pp of the selected beatmap, mods included by tosu's calculator.
         var accTable = data.performance && data.performance.accuracy;

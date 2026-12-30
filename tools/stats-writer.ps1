@@ -154,7 +154,8 @@ function New-ZeroReport([string]$date, $updatedMs) {
 
 # Older reports contain only the formatted table. Use its cumulative fields
 # to reject stale browser snapshots, including after restarting the writer.
-function Test-RegressingReport([string]$path, $data) {
+function Test-RegressingReportAndMergePeaks([string]$path, $data) {
+  $peaks = @{}
   $counts = @{
     'TOTAL HITS' = 'hits'; 'PLAYS' = 'plays'; 'FINISHED' = 'finished'
     'PAUSES' = 'pauses'; 'RETRIES' = 'retries'; 'NPS MAX' = 'maxNps'
@@ -164,14 +165,24 @@ function Test-RegressingReport([string]$path, $data) {
     if ($line -match '^<!-- ppCount=([0-9,]+) -->$') {
       if ((To-Double $data.ppCount) -lt [long]($Matches[1] -replace ',', '')) { return $true }
     } elseif ($line -match ' 最高单局 PP \| ([0-9.]+) \|') {
-      if ((To-Double $data.ppCount) -eq 0 -or (To-Double $data.bestPp) -lt [double]$Matches[1]) { return $true }
+      if ((To-Double $data.ppCount) -eq 0) { return $true }
+      $peaks.bestPp = [double]$Matches[1]
     } elseif ($line -match ' (TOTAL HITS|PLAYS|FINISHED|PAUSES|RETRIES|NPS MAX) \| ([0-9,]+) \|') {
       $field = $counts[$Matches[1]]
-      if ((To-Double $data.$field) -lt [long]($Matches[2] -replace ',', '')) { return $true }
+      $value = [long]($Matches[2] -replace ',', '')
+      if ($field -eq 'maxNps') { $peaks.maxNps = $value }
+      elseif ((To-Double $data.$field) -lt $value) { return $true }
     } elseif ($line -match ' (PLAYING TIME|PAUSE TIME|RUNNING TIME|LONGEST STREAK) \| (\d+):(\d+):(\d+) \|') {
       $field = $times[$Matches[1]]
       $seconds = 3600 * [long]$Matches[2] + 60 * [long]$Matches[3] + [long]$Matches[4]
-      if ((To-Double $data.$field) -lt 1000 * $seconds) { return $true }
+      if ($field -eq 'longestMs') { $peaks.longestMs = 1000 * $seconds }
+      elseif ((To-Double $data.$field) -lt 1000 * $seconds) { return $true }
+    }
+  }
+  # Other browser instances can advance totals without seeing every peak.
+  foreach ($field in $peaks.Keys) {
+    if ((To-Double $data.$field) -lt $peaks[$field]) {
+      $data | Add-Member -NotePropertyName $field -NotePropertyValue $peaks[$field] -Force
     }
   }
   return $false
@@ -195,7 +206,7 @@ function Save-Report($data) {
     $token = [System.IO.File]::ReadAllText($flag).Trim()
     if ($token -and $token -ne [string]$data.resetToken) { return 'stale' }
   }
-  if ((Test-Path -LiteralPath $path) -and (Test-RegressingReport $path $data)) { return 'stale' }
+  if ((Test-Path -LiteralPath $path) -and (Test-RegressingReportAndMergePeaks $path $data)) { return 'stale' }
 
   $text = Build-Markdown $data
   Write-DocText $path $text

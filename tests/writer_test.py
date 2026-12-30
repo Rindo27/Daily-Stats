@@ -57,9 +57,15 @@ class ReportTest(unittest.TestCase):
                 peak = dict(hits=1235, playMs=10000, maxNps=23, longestMs=6000,
                             bestPp=154.25, ppCount=2, finished=2)
                 self.assertEqual(send(**peak), 'written')
-                for field in ['maxNps', 'longestMs', 'bestPp', 'ppCount']:
-                    self.assertEqual(send(**{**peak, field: 1}), 'stale', field)
-                self.assertEqual(send(**peak), 'written')
+                for hits in (1236, 1999):
+                    newer = dict(peak, hits=hits, maxNps=15, longestMs=1000, bestPp=100)
+                    self.assertEqual(send(**newer), 'written')
+                    text = report.read_text(encoding='utf-8-sig')
+                    for value in [f'TOTAL HITS | {hits:,} |', 'NPS MAX | 23 |',
+                                  'LONGEST STREAK | 00:00:06 |', '最高单局 PP | 154.25 |']:
+                        self.assertIn(value, text)
+                self.assertEqual(send(**dict(newer, ppCount=1)), 'stale')
+                self.assertEqual(send(**peak), 'stale')
                 flag.write_text('r12345')
                 self.assertEqual(send('/reset'), 'zeroed')
                 self.assertEqual(send(hits=1236), 'stale')

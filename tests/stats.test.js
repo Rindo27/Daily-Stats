@@ -120,3 +120,25 @@ test('late result PP is counted once, without locking in the live estimate', () 
   assert.equal(stats.day.ppCount, 0);
   assert.equal(stats.day.finished, 0);
 });
+
+test('a result confirms a short retry once, including through busy', () => {
+  for (const busy of [true, false]) {
+    const s = session();
+    for (const state of [2, 7, 2, 2]) s.feed(state);
+    if (busy) s.feed(9);
+    s.feed(7);
+    s.feed(7);
+    s.counts(2, 1, 2);
+  }
+});
+
+test('a cancelled retry or a replay cannot earn a short retry credit', () => {
+  for (const watching of [true, false]) {
+    const s = session();
+    for (const state of [2, 7, 2]) s.feed(state);
+    if (watching) s.stats.setWatchingReplay(true);
+    s.feed(watching ? 2 : 5);
+    s.feed(7);
+    s.counts(1, 0, 1);
+  }
+});

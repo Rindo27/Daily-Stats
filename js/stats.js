@@ -353,6 +353,21 @@
     while (buckets.length && buckets[0].t < oldest) buckets.shift();
   };
 
+  DailyStats.prototype._confirmRetry = function () {
+    var rt = this.rt;
+    if (!rt.retryPending) return;
+    if (rt.retryPending.own) {
+      this.day.retries++;
+      this.rev.retries++;
+    }
+    if (rt.playCreditPending) {
+      this.day.plays++;
+      rt.playCredited = true;
+    }
+    rt.playCreditPending = false;
+    rt.retryPending = null;
+  };
+
   DailyStats.prototype._resetPlayRun = function (live, now) {
     var rt = this.rt;
     rt.hitsBaseline = null;
@@ -494,6 +509,7 @@
         // Direct result screen -> play on the same beatmap: either the Retry
         // button or "Watch Replay". Hold the retry back until the replay flag
         // had a chance to arrive; it is committed below if this stays a play.
+        rt.retryPending = null;
         var fromResult = !assisted && rt.pendingRetry && rt.pendingRetry.checksum === checksum;
         if (fromResult) {
           rt.retryPending = { checksum: checksum, at: now, own: rt.pendingRetry.own };
@@ -541,16 +557,7 @@
           rt.retryPending = null;
           rt.playCreditPending = false;
         } else if (now - rt.retryPending.at >= RETRY_CONFIRM_MS) {
-          if (rt.retryPending.own) {
-            day.retries++;
-            this.rev.retries++;
-          }
-          if (rt.playCreditPending) {
-            rt.playCreditPending = false;
-            day.plays++;
-            rt.playCredited = true;
-          }
-          rt.retryPending = null;
+          this._confirmRetry();
         }
       }
 
@@ -640,14 +647,20 @@
         rt.live = null;
         rt.streakMs = 0;
         rt.playCredited = false;
-        rt.playCreditPending = false;
       }
       rt.assisted = false;
       rt.watchingReplay = false;
-      rt.retryPending = null;
       // Busy / update / unknown can sit between a run and its result screen.
       if (state !== STATE_RESULT && state !== STATE_BUSY && state !== STATE_UPDATE && state !== STATE_UNKNOWN) {
         rt.ownResult = false;
+      }
+
+      // A short retry can reach its own result before the grace period ends.
+      if (!rt.ownResult) {
+        rt.retryPending = null;
+        rt.playCreditPending = false;
+      } else if (state === STATE_RESULT) {
+        this._confirmRetry();
       }
 
       this.live.paused = false;

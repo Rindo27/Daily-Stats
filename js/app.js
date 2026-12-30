@@ -218,6 +218,7 @@
   var writerLastSig = '';
   var writerDownUntil = 0;
   var writerBusy = false;
+  var writerStale = false;
 
   function loadResetToken() {
     try {
@@ -293,7 +294,16 @@
         body: JSON.stringify(payload)
       })
         .then(function (res) { return res.ok ? res.json() : null; })
-        .then(function (data) { done(Boolean(data && data.ok)); }, function () { done(false); });
+        .then(function (data) {
+          if (data && data.state === 'stale') {
+            if (!writerStale) console.warn('Daily Stats: writer rejected an older snapshot. Retrying later.');
+            writerStale = true;
+            done(false);
+            return;
+          }
+          if (data && data.ok) writerStale = false;
+          done(Boolean(data && data.ok));
+        }, function () { done(false); });
     } catch (error) {
       done(false);
     }
@@ -1402,7 +1412,11 @@
   var activeRun = null;
 
   function stopReplayCheck() {
-    if (activeRun) clearInterval(activeRun.poll);
+    if (activeRun) {
+      clearInterval(activeRun.poll);
+      activeRun.closed = true;
+      if (!activeRun.busy && activeRun.sawPlay) activeRun.confirm(false);
+    }
     activeRun = null;
   }
 
@@ -1440,11 +1454,17 @@
   // SC reports playing (2) or watching (8). A closed run may still have
   // an in-flight response. Never apply it to another run.
   function startReplayCheck() {
-    var run = { watching: null, busy: false };
+    var run = { watching: null, busy: false, sawPlay: false, closed: false };
+    run.confirm = function (watching) {
+      if (run.watching === true) return;
+      clearTimeout(timeout);
+      run.watching = watching;
+      if (watching) clearInterval(run.poll);
+      drainFrames();
+    };
     var timeout = setTimeout(function () {
       // Preserve ordinary play when SC is unavailable.
-      run.watching = false;
-      drainFrames();
+      run.confirm(false);
     }, 1000);
 
     function poll() {
@@ -1456,9 +1476,10 @@
         clearTimeout(abortTimer);
         run.busy = false;
         if (!data || (data.status !== 2 && data.status !== 8)) return;
-        clearTimeout(timeout);
-        run.watching = data.status === 8;
-        drainFrames();
+        // SC may still report play on the first poll of a replay.
+        if (data.status === 8) run.confirm(true);
+        else if (run.sawPlay || run.closed) run.confirm(false);
+        else run.sawPlay = true;
       }
       try {
         fetch('/json/sc', { cache: 'no-store', signal: controller ? controller.signal : undefined })

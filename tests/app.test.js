@@ -7,7 +7,7 @@ const DailyStats = require('../js/stats.js');
 const source = fs.readFileSync(require.resolve('../js/app.js'), 'utf8');
 const storageKey = /var STORAGE_KEY = '([^']+)'/.exec(source)[1];
 
-function load({ search = '', path = 'Daily-Stats', status = 2, readFlag } = {}) {
+function load({ search = '', path = 'Daily-Stats', status = 2, readFlag, report, clock = Date, warn = console.warn } = {}) {
   const pending = new Map();
   const intervals = new Map();
   const saved = new DailyStats().snapshot();
@@ -20,7 +20,7 @@ function load({ search = '', path = 'Daily-Stats', status = 2, readFlag } = {}) 
     setAttribute() {}, removeAttribute() {}, addEventListener() {}
   });
   const page = {
-    location: { protocol: 'http:', search }, performance, console,
+    location: { protocol: 'http:', search }, performance, console: { ...console, warn }, Date: clock,
     document: {
       readyState: 'loading', body: element(), documentElement: element(),
       getElementById: element, addEventListener(_, callback) { ready = callback; }
@@ -40,6 +40,7 @@ function load({ search = '', path = 'Daily-Stats', status = 2, readFlag } = {}) 
       removeItem(key) { if (key === storageKey) accesses.push('remove'); }
     },
     fetch(url) {
+      if (report && url.endsWith('/report')) return Promise.resolve({ ok: true, json: report });
       if (readFlag && url.startsWith('stats/reset.flag?')) {
         return Promise.resolve({ ok: true, text: readFlag });
       }
@@ -130,6 +131,8 @@ test('idle v2 stops SC polling and the next play packet restarts it', async () =
   app.intervals.get(250)();
   assert.ok(app.intervals.has(300));
   await new Promise(resolve => setImmediate(resolve));
+  app.intervals.get(300)();
+  await new Promise(resolve => setImmediate(resolve));
   app.stats.lastTickAt -= 3000;
   app.intervals.get(250)();
   assert.equal(app.intervals.has(300), false);
@@ -151,4 +154,38 @@ test('an empty reset flag preserves the day and a new token clears it once', asy
   app.intervals.get(2000)();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(app.accesses.filter(action => action === 'remove').length, 1);
+});
+
+test('SC play followed by watching never credits buffered frames', async () => {
+  let status = 2;
+  const app = load({ status: () => ({ status }) });
+  app.feed(2);
+  await new Promise(setImmediate);
+  assert.equal(app.stats.day.plays, 0);
+  status = 8;
+  app.intervals.get(300)();
+  app.feed(2);
+  app.feed(7);
+  await new Promise(setImmediate);
+  assert.equal(app.stats.live.state, 7);
+  assert.equal(app.stats.day.plays, 0);
+  assert.equal(app.stats.day.finished, 0);
+});
+
+test('stale reports retry after backoff and warn only once', async () => {
+  let sent = 0, warnings = 0, now = Date.now();
+  const app = load({
+    clock: class extends Date { static now() { return now; } },
+    report() { sent++; return { ok: true, state: 'stale' }; },
+    warn() { warnings++; }
+  });
+  await new Promise(setImmediate);
+  app.intervals.get(4000)();
+  await new Promise(setImmediate);
+  assert.equal(sent, 1);
+  now += 16000;
+  app.intervals.get(4000)();
+  await new Promise(setImmediate);
+  assert.equal(sent, 2);
+  assert.equal(warnings, 1);
 });

@@ -132,6 +132,7 @@ function Build-Markdown($data) {
   $lines += '| 首次游玩 | ' + (Format-Stamp $data.firstPlayAt) + ' |'
   $lines += '| 末次游玩 | ' + (Format-Stamp $data.lastPlayAt) + ' |'
   $lines += ''
+  $lines += '<!-- ppCount=' + (Format-Count $ppCount) + ' -->'
   $lines += '> 由 Daily Stats by Rindo27 自动生成（tools\stats-writer.ps1）'
   $lines += ''
   return ($lines -join "`r`n")
@@ -151,8 +152,31 @@ function New-ZeroReport([string]$date, $updatedMs) {
   }
 }
 
-# Returns 'written', 'zeroed' (existing document kept, numbers reset) or 'empty'
-# (no gameplay data and no document yet). Documents are never deleted.
+# Older reports contain only the formatted table. Use its cumulative fields
+# to reject stale browser snapshots, including after restarting the writer.
+function Test-RegressingReport([string]$path, $data) {
+  $counts = @{
+    'TOTAL HITS' = 'hits'; 'PLAYS' = 'plays'; 'FINISHED' = 'finished'
+    'PAUSES' = 'pauses'; 'RETRIES' = 'retries'; 'NPS MAX' = 'maxNps'
+  }
+  $times = @{ 'PLAYING TIME' = 'playMs'; 'PAUSE TIME' = 'pausedMs'; 'RUNNING TIME' = 'sessionMs'; 'LONGEST STREAK' = 'longestMs' }
+  foreach ($line in [System.IO.File]::ReadAllLines($path)) {
+    if ($line -match '^<!-- ppCount=([0-9,]+) -->$') {
+      if ((To-Double $data.ppCount) -lt [long]($Matches[1] -replace ',', '')) { return $true }
+    } elseif ($line -match ' 最高单局 PP \| ([0-9.]+) \|') {
+      if ((To-Double $data.ppCount) -eq 0 -or (To-Double $data.bestPp) -lt [double]$Matches[1]) { return $true }
+    } elseif ($line -match ' (TOTAL HITS|PLAYS|FINISHED|PAUSES|RETRIES|NPS MAX) \| ([0-9,]+) \|') {
+      $field = $counts[$Matches[1]]
+      if ((To-Double $data.$field) -lt [long]($Matches[2] -replace ',', '')) { return $true }
+    } elseif ($line -match ' (PLAYING TIME|PAUSE TIME|RUNNING TIME|LONGEST STREAK) \| (\d+):(\d+):(\d+) \|') {
+      $field = $times[$Matches[1]]
+      $seconds = 3600 * [long]$Matches[2] + 60 * [long]$Matches[3] + [long]$Matches[4]
+      if ((To-Double $data.$field) -lt 1000 * $seconds) { return $true }
+    }
+  }
+  return $false
+}
+
 function Save-Report($data) {
   $date = [string]$data.date
   if ($date -notmatch '^\d{4}-\d{2}-\d{2}$') { throw ('bad date: ' + $date) }
@@ -162,12 +186,16 @@ function Save-Report($data) {
   }
   $path = Join-Path $statsDir ($date + '.md')
 
-  if (Test-EmptyReport $data) {
-    if (-not (Test-Path -LiteralPath $path)) { return 'empty' }
-    $zero = New-ZeroReport $date $data.updatedAt
-    Write-DocText $path (Build-Markdown $zero)
-    return 'zeroed'
+  # Only /reset may clear an existing document. The flag also protects a
+  # reset from in-flight reports sent before the overlay observed it.
+  if (Test-EmptyReport $data) { return 'empty' }
+  $flag = Join-Path $statsDir 'reset.flag'
+  if (Test-Path -LiteralPath $flag) {
+    # An empty install-time flag is not a reset, even with an older browser token.
+    $token = [System.IO.File]::ReadAllText($flag).Trim()
+    if ($token -and $token -ne [string]$data.resetToken) { return 'stale' }
   }
+  if ((Test-Path -LiteralPath $path) -and (Test-RegressingReport $path $data)) { return 'stale' }
 
   $text = Build-Markdown $data
   Write-DocText $path $text
